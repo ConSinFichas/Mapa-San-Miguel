@@ -99,12 +99,13 @@ function dibujarTile(rawGid, destX, destY) {
   ctx.save();
   ctx.translate(destX + TILE_SIZE / 2, destY + TILE_SIZE / 2);
 
+  // Orden oficial de transformaciones de Tiled:
+  if (flipH) ctx.scale(-1, 1);
+  if (flipV) ctx.scale(1, -1);
   if (flipD) {
     ctx.rotate(Math.PI / 2);
     ctx.scale(1, -1);
   }
-  if (flipH) ctx.scale(-1, 1);
-  if (flipV) ctx.scale(1, -1);
 
   ctx.drawImage(
     tilesetImg,
