@@ -2,240 +2,173 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>San Miguel - Mapa Jugable</title>
-  <style>
-    body {
-      margin: 0;
-      background-color: #121212;
-      color: #eee;
-      font-family: system-ui, -apple-system, sans-serif;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
-      overflow: hidden;
-    }
-    canvas {
-      border: 4px solid #ffffff;
-      border-radius: 4px;
-      background-color: #000;
-      image-rendering: pixelated;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.7);
-    }
-    .controles {
-      margin-top: 12px;
-      font-size: 14px;
-      color: #aaa;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>San Miguel - Edición Game Boy</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-  <!-- 10 bloques x 40px = 400 | 15 bloques x 40px = 600 -->
-  <canvas id="juego" width="400" height="600"></canvas>
-  <div class="controles">Usá las <b>Flechas</b> o <b>WASD</b> para caminar por San Miguel</div>
+<div id="console">
+  <div id="music-player">
+    <div id="play-btn-box" onclick="togglePlay()"><div id="play-icon" class="play-icon"></div></div>
+    <div class="track-info">
+      <div class="track-name">SAN MIGUEL - OST 8-BIT</div>
+      <div class="track-bar-container"><div class="track-progress"></div></div>
+    </div>
+  </div>
+
+  <div id="game-screen"><canvas id="juego"></canvas></div>
+  <div class="brand-title">GAME BOY • SAN MIGUEL</div>
+
+  <div id="controls-area">
+    <div class="d-pad">
+      <div class="d-btn d-up" data-key="ArrowUp">▲</div>
+      <div class="d-btn d-down" data-key="ArrowDown">▼</div>
+      <div class="d-btn d-left" data-key="ArrowLeft">◀</div>
+      <div class="d-btn d-right" data-key="ArrowRight">▶</div>
+      <div class="d-center"></div>
+    </div>
+    <div class="action-container">
+      <div class="action-group" id="group-b"><div class="action-btn" data-key="Shift">B</div><span class="action-label">CORRER</span></div>
+      <div class="action-group" id="group-a"><div class="action-btn" data-key="Enter">A</div><span class="action-label">ACCIÓN</span></div>
+    </div>
+  </div>
+
+  <div class="footer-shortcuts">
+    <span>MOVER: FLECHAS / WASD</span>
+    <span>CORRER: SHIFT / B</span>
+    <span>INTERACTUAR: ENTER / A</span>
+  </div>
+</div>
 
 <script>
 const canvas = document.getElementById('juego');
 const ctx = canvas.getContext('2d');
-
+const gameScreen = document.getElementById('game-screen');
 const TILE_SIZE = 40;
 let mapaData = null;
 
 const tilesetImg = new Image();
 tilesetImg.src = 'Tileset.png';
 
-// Estado del jugador (arranca en la plaza/vereda: columna 4, fila 4)
-const jugador = {
-  gridX: 4,
-  gridY: 4,
-  pixelX: 4 * TILE_SIZE,
-  pixelY: 4 * TILE_SIZE,
-  dir: 'abajo',     // 'abajo', 'arriba', 'izquierda', 'derecha'
-  moviendo: false,
-  velocidad: 4,     // Píxeles por frame (40 es divisible por 4 -> 10 frames por paso)
-  paso: 0           // Alterna pie izquierdo / derecho
-};
-
+const jugador = { gridX: 4, gridY: 4, pixelX: 160, pixelY: 160, dir: 'abajo', moviendo: false, paso: 0 };
 const teclas = {};
 
-// 1. Cargar mapa.json
-fetch('mapa.json')
-  .then(res => res.json())
-  .then(data => {
-    mapaData = data;
-    canvas.width = mapaData.width * TILE_SIZE;
-    canvas.height = mapaData.height * TILE_SIZE;
-    requestAnimationFrame(bucleJuego);
-  })
-  .catch(err => {
-    console.error('Error al cargar mapa.json:', err);
-    ctx.fillStyle = '#fff';
-    ctx.font = '14px sans-serif';
-    ctx.fillText('Error: abrí este archivo con Live Server o GitHub Pages', 20, 50);
-  });
+function redimensionarCanvas() {
+  canvas.width = gameScreen.clientWidth;
+  canvas.height = gameScreen.clientHeight;
+  ctx.imageSmoothingEnabled = false;
+}
+window.addEventListener('resize', redimensionarCanvas);
+redimensionarCanvas();
 
-// 2. Dibujar un tile individual (con soporte para rotaciones de Tiled)
+fetch('mapa.json').then(r => r.json()).then(data => {
+  mapaData = data;
+  redimensionarCanvas();
+  requestAnimationFrame(bucleJuego);
+});
+
 function dibujarTile(rawGid, destX, destY) {
   if (rawGid === 0) return;
-
-  const FLIP_H = 0x80000000;
-  const FLIP_V = 0x40000000;
-  const FLIP_D = 0x20000000;
-
-  const flipH = (rawGid & FLIP_H) !== 0;
-  const flipV = (rawGid & FLIP_V) !== 0;
-  const flipD = (rawGid & FLIP_D) !== 0;
-
+  const FLIP_H = 0x80000000, FLIP_V = 0x40000000, FLIP_D = 0x20000000;
+  const flipH = (rawGid & FLIP_H) !== 0, flipV = (rawGid & FLIP_V) !== 0, flipD = (rawGid & FLIP_D) !== 0;
   const gid = rawGid & ~(FLIP_H | FLIP_V | FLIP_D);
-  const tileIndex = gid - 1;
   const cols = mapaData.tilesets[0].columns;
-
-  const srcX = (tileIndex % cols) * TILE_SIZE;
-  const srcY = Math.floor(tileIndex / cols) * TILE_SIZE;
+  const srcX = ((gid - 1) % cols) * TILE_SIZE, srcY = Math.floor((gid - 1) / cols) * TILE_SIZE;
 
   ctx.save();
-  ctx.translate(destX + TILE_SIZE / 2, destY + TILE_SIZE / 2);
-
-  // Orden oficial de transformaciones de Tiled:
+  ctx.translate(destX + 20, destY + 20);
   if (flipH) ctx.scale(-1, 1);
   if (flipV) ctx.scale(1, -1);
-  if (flipD) {
-    ctx.rotate(Math.PI / 2);
-    ctx.scale(1, -1);
-  }
-
-  ctx.drawImage(
-    tilesetImg,
-    srcX, srcY, TILE_SIZE, TILE_SIZE,
-    -TILE_SIZE / 2, -TILE_SIZE / 2, TILE_SIZE, TILE_SIZE
-  );
+  if (flipD) { ctx.rotate(Math.PI / 2); ctx.scale(1, -1); }
+  ctx.drawImage(tilesetImg, srcX, srcY, TILE_SIZE, TILE_SIZE, -20, -20, TILE_SIZE, TILE_SIZE);
   ctx.restore();
 }
 
-function dibujarCapa(nombreCapa) {
-  const capa = mapaData.layers.find(l => l.name.toLowerCase() === nombreCapa.toLowerCase());
+function dibujarCapa(nombre) {
+  const capa = mapaData.layers.find(l => l.name.toLowerCase() === nombre.toLowerCase());
   if (!capa || !capa.data) return;
-
   for (let i = 0; i < capa.data.length; i++) {
-    const col = i % capa.width;
-    const row = Math.floor(i / capa.width);
-    dibujarTile(capa.data[i], col * TILE_SIZE, row * TILE_SIZE);
+    dibujarTile(capa.data[i], (i % capa.width) * TILE_SIZE, Math.floor(i / capa.width) * TILE_SIZE);
   }
 }
 
-// 3. Verificar colisiones y límites del mapa
 function puedeCaminar(x, y) {
   if (x < 0 || y < 0 || x >= mapaData.width || y >= mapaData.height) return false;
-  const capaCol = mapaData.layers.find(l => l.name.toLowerCase() === 'colisiones');
-  if (!capaCol || !capaCol.data) return true;
-  return capaCol.data[y * capaCol.width + x] === 0;
+  const col = mapaData.layers.find(l => l.name.toLowerCase() === 'colisiones');
+  return !col || !col.data || col.data[y * col.width + x] === 0;
 }
 
-// 4. Dibujar personaje estilo Pokémon (provisorio por código)
 function dibujarJugador() {
-  const x = jugador.pixelX;
-  const y = jugador.pixelY;
-  const balanceo = jugador.moviendo ? Math.sin(jugador.paso * 0.5) * 2 : 0;
-
-  // Sombra en el piso
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(x + 20, y + 35, 11, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Pies animados
+  const x = jugador.pixelX, y = jugador.pixelY;
+  const bal = jugador.moviendo ? Math.sin(jugador.paso * 0.5) * 2 : 0;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(x + 20, y + 35, 11, 5, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#2b2d42';
-  const pieIzqY = jugador.moviendo && jugador.paso % 2 === 0 ? y + 29 : y + 32;
-  const pieDerY = jugador.moviendo && jugador.paso % 2 !== 0 ? y + 29 : y + 32;
-  ctx.fillRect(x + 12, pieIzqY, 6, 5);
-  ctx.fillRect(x + 22, pieDerY, 6, 5);
-
-  // Cuerpo / Campera
-  ctx.fillStyle = '#e63946';
-  ctx.fillRect(x + 11, y + 18 + balanceo, 18, 13);
-
-  // Mochila (se ve si mira hacia arriba o de costado)
-  if (jugador.dir === 'arriba') {
-    ctx.fillStyle = '#457b9d';
-    ctx.fillRect(x + 13, y + 19 + balanceo, 14, 10);
-  }
-
-  // Cabeza
-  ctx.fillStyle = '#ffcdb2';
-  ctx.fillRect(x + 12, y + 7 + balanceo, 16, 12);
-
-  // Gorra
-  ctx.fillStyle = '#d62828';
-  ctx.fillRect(x + 11, y + 5 + balanceo, 18, 6);
-
-  // Ojos según dirección
+  ctx.fillRect(x + 12, jugador.moviendo && jugador.paso % 2 === 0 ? y + 29 : y + 32, 6, 5);
+  ctx.fillRect(x + 22, jugador.moviendo && jugador.paso % 2 !== 0 ? y + 29 : y + 32, 6, 5);
+  ctx.fillStyle = '#e63946'; ctx.fillRect(x + 11, y + 18 + bal, 18, 13);
+  if (jugador.dir === 'arriba') { ctx.fillStyle = '#457b9d'; ctx.fillRect(x + 13, y + 19 + bal, 14, 10); }
+  ctx.fillStyle = '#ffcdb2'; ctx.fillRect(x + 12, y + 7 + bal, 16, 12);
+  ctx.fillStyle = '#d62828'; ctx.fillRect(x + 11, y + 5 + bal, 18, 6);
   ctx.fillStyle = '#1d3557';
   if (jugador.dir === 'abajo') {
-    ctx.fillRect(x + 15, y + 12 + balanceo, 2, 4);
-    ctx.fillRect(x + 23, y + 12 + balanceo, 2, 4);
-    // Visera de la gorra
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x + 13, y + 9 + balanceo, 14, 2);
-  } else if (jugador.dir === 'izquierda') {
-    ctx.fillRect(x + 13, y + 12 + balanceo, 2, 4);
-  } else if (jugador.dir === 'derecha') {
-    ctx.fillRect(x + 25, y + 12 + balanceo, 2, 4);
-  }
+    ctx.fillRect(x + 15, y + 12 + bal, 2, 4); ctx.fillRect(x + 23, y + 12 + bal, 2, 4);
+    ctx.fillStyle = '#fff'; ctx.fillRect(x + 13, y + 9 + bal, 14, 2);
+  } else if (jugador.dir === 'izquierda') ctx.fillRect(x + 13, y + 12 + bal, 2, 4);
+  else if (jugador.dir === 'derecha') ctx.fillRect(x + 25, y + 12 + bal, 2, 4);
 }
 
-// 5. Lógica de movimiento y renderizado a 60 FPS
 function actualizarMovimiento() {
+  const vel = (teclas['Shift'] || teclas['b'] || teclas['B']) ? 8 : 4;
   if (!jugador.moviendo) {
     let dx = 0, dy = 0;
     if (teclas['ArrowUp'] || teclas['w'] || teclas['W']) { jugador.dir = 'arriba'; dy = -1; }
     else if (teclas['ArrowDown'] || teclas['s'] || teclas['S']) { jugador.dir = 'abajo'; dy = 1; }
     else if (teclas['ArrowLeft'] || teclas['a'] || teclas['A']) { jugador.dir = 'izquierda'; dx = -1; }
     else if (teclas['ArrowRight'] || teclas['d'] || teclas['D']) { jugador.dir = 'derecha'; dx = 1; }
-
-    if (dx !== 0 || dy !== 0) {
-      const destinoX = jugador.gridX + dx;
-      const destinoY = jugador.gridY + dy;
-      if (puedeCaminar(destinoX, destinoY)) {
-        jugador.gridX = destinoX;
-        jugador.gridY = destinoY;
-        jugador.moviendo = true;
-        jugador.paso++;
-      }
+    if ((dx || dy) && puedeCaminar(jugador.gridX + dx, jugador.gridY + dy)) {
+      jugador.gridX += dx; jugador.gridY += dy; jugador.moviendo = true; jugador.paso++;
     }
   } else {
-    const objetivoX = jugador.gridX * TILE_SIZE;
-    const objetivoY = jugador.gridY * TILE_SIZE;
-
-    if (jugador.pixelX < objetivoX) jugador.pixelX += jugador.velocidad;
-    if (jugador.pixelX > objetivoX) jugador.pixelX -= jugador.velocidad;
-    if (jugador.pixelY < objetivoY) jugador.pixelY += jugador.velocidad;
-    if (jugador.pixelY > objetivoY) jugador.pixelY -= jugador.velocidad;
-
-    if (jugador.pixelX === objetivoX && jugador.pixelY === objetivoY) {
-      jugador.moviendo = false;
-    }
+    const objX = jugador.gridX * TILE_SIZE, objY = jugador.gridY * TILE_SIZE;
+    if (jugador.pixelX < objX) jugador.pixelX = Math.min(objX, jugador.pixelX + vel);
+    if (jugador.pixelX > objX) jugador.pixelX = Math.max(objX, jugador.pixelX - vel);
+    if (jugador.pixelY < objY) jugador.pixelY = Math.min(objY, jugador.pixelY + vel);
+    if (jugador.pixelY > objY) jugador.pixelY = Math.max(objY, jugador.pixelY - vel);
+    if (jugador.pixelX === objX && jugador.pixelY === objY) jugador.moviendo = false;
   }
+}
+
+function aplicarCamara() {
+  const ancho = mapaData.width * TILE_SIZE, alto = mapaData.height * TILE_SIZE;
+  const camX = ancho <= canvas.width ? -(canvas.width - ancho) / 2 : Math.max(0, Math.min((jugador.pixelX + 20) - canvas.width / 2, ancho - canvas.width));
+  const camY = alto <= canvas.height ? -(canvas.height - alto) / 2 : Math.max(0, Math.min((jugador.pixelY + 20) - canvas.height / 2, alto - canvas.height));
+  ctx.translate(-Math.round(camX), -Math.round(camY));
 }
 
 function bucleJuego() {
   if (mapaData && tilesetImg.complete) {
     actualizarMovimiento();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Orden exacto de capas:
-    dibujarCapa('Suelo');
-    dibujarCapa('Objetos');
-    dibujarJugador();
-    dibujarCapa('techo'); // Copas de árboles y torres quedan encima del jugador
+    ctx.save();
+    aplicarCamara();
+    dibujarCapa('Suelo'); dibujarCapa('Objetos'); dibujarJugador(); dibujarCapa('techo');
+    ctx.restore();
   }
   requestAnimationFrame(bucleJuego);
 }
 
-window.addEventListener('keydown', (e) => { teclas[e.key] = true; });
-window.addEventListener('keyup', (e) => { teclas[e.key] = false; });
+window.addEventListener('keydown', e => teclas[e.key] = true);
+window.addEventListener('keyup', e => teclas[e.key] = false);
+document.querySelectorAll('[data-key]').forEach(btn => {
+  const k = btn.getAttribute('data-key');
+  const on = e => { e.preventDefault(); teclas[k] = true; btn.classList.add('activo'); };
+  const off = e => { e.preventDefault(); teclas[k] = false; btn.classList.remove('activo'); };
+  btn.addEventListener('touchstart', on, { passive: false }); btn.addEventListener('touchend', off, { passive: false });
+  btn.addEventListener('mousedown', on); btn.addEventListener('mouseup', off); btn.addEventListener('mouseleave', off);
+});
+function togglePlay() { document.getElementById('play-icon').classList.toggle('playing'); }
 </script>
 </body>
 </html>
