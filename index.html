@@ -49,14 +49,20 @@ const gameScreen = document.getElementById('game-screen');
 let TILE_SIZE = 80;
 let mapaData = null;
 
-const tilesetImg = new Image();
-tilesetImg.src = 'tileset PS.png'; // Nombre exacto definido en tu mapa.json
+// Zoom: 0.5 en celular (muestra ~8x8 bloques) y 0.75 en PC
+function obtenerZoom() {
+  return window.innerWidth <= 768 ? 0.5 : 0.75;
+}
 
+const tilesetImg = new Image();
+tilesetImg.src = 'tileset PS.png';
+
+// Arranca en el centro de la plaza (columna 86, fila 28)
 const jugador = {
-  gridX: 114,
-  gridY: 2,
-  pixelX: 114 * 80,
-  pixelY: 2 * 80,
+  gridX: 86,
+  gridY: 28,
+  pixelX: 86 * 80,
+  pixelY: 28 * 80,
   dir: 'abajo',
   moviendo: false,
   paso: 0
@@ -75,29 +81,30 @@ redimensionarCanvas();
 fetch('mapa.json').then(r => r.json()).then(data => {
   mapaData = data;
   TILE_SIZE = mapaData.tilewidth || 80;
-  ubicarJugadorEnZonaValida();
+  ubicarJugadorEnPlaza();
   redimensionarCanvas();
   requestAnimationFrame(bucleJuego);
 });
 
-// Ubica al jugador automáticamente en una calle/vereda pisable al iniciar
-function ubicarJugadorEnZonaValida() {
-  const suelo = mapaData.layers.find(l => l.name.toLowerCase() === 'suelo');
-  if (!suelo || !suelo.data) return;
-
-  for (let y = 0; y < mapaData.height; y++) {
-    for (let x = 0; x < mapaData.width; x++) {
-      const tileId = suelo.data[y * mapaData.width + x];
-      // Busca una celda con piso dibujado (que no sea 0 ni vía de tren id 1) y sin colisión
-      if (tileId > 1 && puedeCaminar(x, y)) {
-        jugador.gridX = x;
-        jugador.gridY = y;
-        jugador.pixelX = x * TILE_SIZE;
-        jugador.pixelY = y * TILE_SIZE;
-        return;
-      }
+function ubicarJugadorEnPlaza() {
+  // 1. Si en Tiled creás una capa de objetos con un punto llamado "inicio", lo usa primero
+  const capaObj = mapaData.layers.find(l => l.type === 'objectgroup');
+  if (capaObj && capaObj.objects) {
+    const spawn = capaObj.objects.find(o => o.name.toLowerCase() === 'inicio');
+    if (spawn) {
+      jugador.gridX = Math.floor(spawn.x / TILE_SIZE);
+      jugador.gridY = Math.floor(spawn.y / TILE_SIZE);
+      jugador.pixelX = jugador.gridX * TILE_SIZE;
+      jugador.pixelY = jugador.gridY * TILE_SIZE;
+      return;
     }
   }
+
+  // 2. Si no, usa el centro de la plaza principal (col 86, fila 28)
+  jugador.gridX = 86;
+  jugador.gridY = 28;
+  jugador.pixelX = jugador.gridX * TILE_SIZE;
+  jugador.pixelY = jugador.gridY * TILE_SIZE;
 }
 
 function dibujarTile(rawGid, destX, destY) {
@@ -119,15 +126,14 @@ function dibujarTile(rawGid, destX, destY) {
   ctx.restore();
 }
 
-// Dibuja únicamente los bloques visibles en cámara para mantener 60 FPS en mapas grandes
-function dibujarCapa(nombre, camX, camY) {
+function dibujarCapa(nombre, camX, camY, anchoVista, altoVista) {
   const capa = mapaData.layers.find(l => l.name.toLowerCase() === nombre.toLowerCase());
   if (!capa || !capa.data || !capa.visible) return;
 
   const colInicio = Math.max(0, Math.floor(camX / TILE_SIZE));
-  const colFin = Math.min(capa.width - 1, Math.ceil((camX + canvas.width) / TILE_SIZE));
+  const colFin = Math.min(capa.width - 1, Math.ceil((camX + anchoVista) / TILE_SIZE));
   const filaInicio = Math.max(0, Math.floor(camY / TILE_SIZE));
-  const filaFin = Math.min(capa.height - 1, Math.ceil((camY + canvas.height) / TILE_SIZE));
+  const filaFin = Math.min(capa.height - 1, Math.ceil((camY + altoVista) / TILE_SIZE));
 
   for (let row = filaInicio; row <= filaFin; row++) {
     for (let col = colInicio; col <= colFin; col++) {
@@ -145,7 +151,6 @@ function puedeCaminar(x, y) {
   return !col || !col.data || col.data[y * col.width + x] === 0;
 }
 
-// Personaje provisorio escalado proporcionalmente a bloques de 80x80 px
 function dibujarJugador() {
   const x = jugador.pixelX, y = jugador.pixelY;
   const bal = jugador.moviendo ? Math.sin(jugador.paso * 0.5) * 4 : 0;
@@ -185,7 +190,6 @@ function dibujarJugador() {
 }
 
 function actualizarMovimiento() {
-  // Divisores exactos de 80 px: 8 px normal, 16 px corriendo
   const vel = (teclas['Shift'] || teclas['b'] || teclas['B']) ? 16 : 8;
 
   if (!jugador.moviendo) {
@@ -211,38 +215,41 @@ function actualizarMovimiento() {
   }
 }
 
-function obtenerCamara() {
-  const ancho = mapaData.width * TILE_SIZE;
-  const alto = mapaData.height * TILE_SIZE;
+function obtenerCamara(zoom) {
+  const anchoMundo = mapaData.width * TILE_SIZE;
+  const altoMundo = mapaData.height * TILE_SIZE;
+  const anchoVista = canvas.width / zoom;
+  const altoVista = canvas.height / zoom;
   const mitad = TILE_SIZE / 2;
 
-  const camX = ancho <= canvas.width
-    ? -(canvas.width - ancho) / 2
-    : Math.max(0, Math.min((jugador.pixelX + mitad) - canvas.width / 2, ancho - canvas.width));
+  const camX = anchoMundo <= anchoVista
+    ? -(anchoVista - anchoMundo) / 2
+    : Math.max(0, Math.min((jugador.pixelX + mitad) - anchoVista / 2, anchoMundo - anchoVista));
 
-  const camY = alto <= canvas.height
-    ? -(canvas.height - alto) / 2
-    : Math.max(0, Math.min((jugador.pixelY + mitad) - canvas.height / 2, alto - canvas.height));
+  const camY = altoMundo <= altoVista
+    ? -(altoVista - altoMundo) / 2
+    : Math.max(0, Math.min((jugador.pixelY + mitad) - altoVista / 2, altoMundo - altoVista));
 
-  return { x: Math.round(camX), y: Math.round(camY) };
+  return { x: Math.round(camX), y: Math.round(camY), anchoVista, altoVista };
 }
 
 function bucleJuego() {
   if (mapaData && tilesetImg.complete) {
     actualizarMovimiento();
-    const cam = obtenerCamara();
+    const zoom = obtenerZoom();
+    const cam = obtenerCamara(zoom);
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
+    ctx.scale(zoom, zoom);
     ctx.translate(-cam.x, -cam.y);
 
-    // Orden exacto de tus nuevas capas:
-    dibujarCapa('Suelo', cam.x, cam.y);
-    dibujarCapa('Objetos detras', cam.x, cam.y);
-    dibujarCapa('Objetos medio', cam.x, cam.y);
-    dibujarCapa('Objetos', cam.x, cam.y);
+    dibujarCapa('Suelo', cam.x, cam.y, cam.anchoVista, cam.altoVista);
+    dibujarCapa('Objetos detras', cam.x, cam.y, cam.anchoVista, cam.altoVista);
+    dibujarCapa('Objetos medio', cam.x, cam.y, cam.anchoVista, cam.altoVista);
+    dibujarCapa('Objetos', cam.x, cam.y, cam.anchoVista, cam.altoVista);
     dibujarJugador();
-    dibujarCapa('Techos', cam.x, cam.y);
+    dibujarCapa('Techos', cam.x, cam.y, cam.anchoVista, cam.altoVista);
 
     ctx.restore();
   }
